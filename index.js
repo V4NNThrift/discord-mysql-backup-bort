@@ -1,27 +1,51 @@
-const Discord = require('discord.js');
-const mysqldump = require('mysqldump');
+const fs = require('node:fs');
+const path = require('node:path');
+const { Client, GatewayIntentBits, Partials, Collection, Events } = require('discord.js');
 const cron = require('node-cron');
-var findRemoveSync = require('find-remove');
+const findRemoveSync = require('find-remove');
 const config = require('config');
-const client = new Discord.Client()
+
+const client = new Client({
+    intents: [
+        GatewayIntentBits.Guilds,
+        GatewayIntentBits.GuildMessages,
+    ],
+    partials: [Partials.Channel],
+});
+
+client.commands = new Collection();
+const foldersPath = path.join(__dirname, 'commands');
+const commandFolders = fs.readdirSync(foldersPath);
+
+for (const folder of commandFolders) {
+	const commandsPath = path.join(foldersPath, folder);
+	const commandFiles = fs.readdirSync(commandsPath).filter(file => file.endsWith('.js'));
+	for (const file of commandFiles) {
+		const filePath = path.join(commandsPath, file);
+		const command = require(filePath);
+		if ('data' in command && 'execute' in command) {
+            command.category = folder; // Add category property
+			client.commands.set(command.data.name, command);
+		} else {
+			console.log(`[WARNING] The command at ${filePath} is missing a required "data" or "execute" property.`);
+		}
+	}
+}
+
 const cronjob = config.get('general.cronjob');
 const servername = config.get('discord.servername');
 const dbname = config.get('mysql.database');
-const host = config.get('mysql.host');
-const username = config.get('mysql.username');
-const password = config.get('mysql.password');
-const servericon = config.get('discord.servericon');
-const command = config.get('discord.command');
 const activity = config.get('discord.bot_activity');
-const backup_channel_id = config.get('discord.channelid');
 const token = config.get('discord.token');
 const delete_backups = config.get('general.delete_backups');
 
-client.once('ready', () => {
-    client.user.setStatus('online');
-    client.user.setActivity(`${activity}`);
+client.once(Events.ClientReady, () => {
+    client.user.setPresence({
+        activities: [{ name: activity }],
+        status: 'online',
+    });
     console.log(`${servername} | DB-Backup started succesfully`);
-})
+});
 
 if (delete_backups) {
     cron.schedule(cronjob, () => {
@@ -30,75 +54,30 @@ if (delete_backups) {
 };
 
 cron.schedule(cronjob, () => {
-   createBackup(dbname);
+   const backupCommand = require('./commands/utility/backup.js');
+   backupCommand.createBackup(dbname, null, client);
 });
 
-function delay(time) {
-    return new Promise(resolve => setTimeout(resolve, time));
-};
- 
-function createBackup(database, user) {
-    const date_ob = new Date();
-    let date = ("0" + date_ob.getDate()).slice(-2);
-    let month = ("0" + (date_ob.getMonth() + 1)).slice(-2);
-    let year = date_ob.getFullYear();
-    let hours = date_ob.getHours();
-    let minutes = date_ob.getMinutes();
-    let seconds = date_ob.getSeconds();
-    let currentDate = (date + "_" + month + "_" + year + "_" + hours + "_" + minutes + "_" + seconds);
-    let file = __dirname + '/backups/' + database + '-' + currentDate + '.sql';
-    let filename = database + '-' + currentDate + '.sql';
- 
-    mysqldump({
-             
-        connection: {
-            host: host,
-            user: username,
-            password: password,
-            database: database
-        },
-        dumpToFile: file,
-        compressFile: false,
- 
-    })
-    delay(1500).then(() => sendToDiscord(database, file, filename, user));
-};
- 
-function sendToDiscord(database, file, filename, user) {
-    let embed = new Discord.MessageEmbed()
-    embed.setColor('#58BAFF')
-    embed.setTitle(`${servername} | Datenbank Backup`)
-    embed.setTimestamp()
-    embed.setFooter(servername, servericon)
- 
-    if (user) {
-        embed.addFields(
-            { name: 'Dateiname', value: "`" + filename + "`" },
-            { name: 'Datenbank', value: database },
-            { name: 'Erstellt von', value: '<@' + user + '>' },
-         )
-    } else {
-        embed.addFields(
-            { name: 'Dateiname', value: "`" + filename + "`" },
-            { name: 'Datenbank', value: database },
-            { name: 'Erstellt von', value: 'System' },
-        )
-    };
- 
-    backupchannel = client.channels.cache.get(backup_channel_id);
-    backupchannel.send(embed)
-    delay(250).then(() => backupchannel.send({files:
-        [file]})
-    );
-};
+client.on(Events.InteractionCreate, async interaction => {
+	if (!interaction.isChatInputCommand()) return;
 
-client.on('message', message => {
-    if (message.channel.id !== backup_channel_id) return;
-    if (message.content.toLowerCase() === command) {
-        let issuer = message.author.id
-        createBackup(dbname, issuer)
-        message.delete();
-    }
-})
+	const command = interaction.client.commands.get(interaction.commandName);
 
-client.login(token)
+	if (!command) {
+		console.error(`No command matching ${interaction.commandName} was found.`);
+		return;
+	}
+
+	try {
+		await command.execute(interaction);
+	} catch (error) {
+		console.error(error);
+		if (interaction.replied || interaction.deferred) {
+			await interaction.followUp({ content: 'There was an error while executing this command!', ephemeral: true });
+		} else {
+			await interaction.reply({ content: 'There was an error while executing this command!', ephemeral: true });
+		}
+	}
+});
+
+client.login(token);

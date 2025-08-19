@@ -13,10 +13,20 @@
 
     "discord": {
         "token": "",
-        "command": ".gen",
         "channelid": "",
         "servername": "",
         "servericon": "",
-        "bot_activity": ""
+        "bot_activity": "",
+        "clientId": "",
+        "guildId": "",
+        "ownerId": "",
+        "modLogChannelId": ""
+    },
+    "apiKeys": {
+        "weather": "",
+        "steam": "",
+        "github": "",
+        "pastebin": "",
+        "coingecko": ""
     }
 }
